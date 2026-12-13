@@ -8,6 +8,7 @@ import { MacOSUpdater } from './macos.main.ts';
 import { WindowsUpdater } from './windows.main.ts';
 import { LinuxAppImageUpdater } from './linuxAppImage.main.ts';
 import { initLinux } from './linux.main.ts';
+import { parseArtistInstanceArgs } from '../../app/artist/instanceArgs.main.ts';
 
 let initialized = false;
 
@@ -68,5 +69,11 @@ export function onRestartCanceled(): void {
 }
 
 function autoUpdateDisabled() {
-  return !app.isPackaged || !config.get('updatesEnabled');
+  // Artist-managed instances never self-update from upstream channels;
+  // Artist owns component updates and expiration warnings.
+  return (
+    !app.isPackaged ||
+    !config.get('updatesEnabled') ||
+    parseArtistInstanceArgs(process.argv).managed
+  );
 }

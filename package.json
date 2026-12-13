@@ -1,8 +1,8 @@
 {
   "$schema": "./package.schema.json",
   "private": true,
-  "name": "signal-desktop",
-  "productName": "Signal",
+  "name": "artist-signal",
+  "productName": "Artist Signal",
   "description": "Private messaging from your desktop",
   "desktopName": "signal.desktop",
   "repository": "https://github.com/signalapp/Signal-Desktop.git",
@@ -380,7 +380,7 @@
     }
   },
   "build": {
-    "appId": "org.whispersystems.signal-desktop",
+    "appId": "com.multichat.artist-signal",
     "mac": {
       "artifactName": "${name}-mac-${arch}-${version}.${ext}",
       "category": "public.app-category.social-networking",
@@ -473,7 +473,7 @@
       "signtoolOptions": {
         "certificateSubjectName": "Signal Messenger, LLC",
         "certificateSha1": "8D5E3CD800736C5E1FE459A1F5AA48287D4F6EC6",
-        "publisherName": "Signal Messenger, LLC",
+        "publisherName": "Artist Signal (Signal Desktop fork)",
         "sign": "scripts/sign-windows.mjs",
         "signingHashAlgorithms": [
           "sha256"
@@ -481,12 +481,6 @@
       },
       "artifactName": "${name}-win-${arch}-${version}.${ext}",
       "icon": "build/icons/win/icon.ico",
-      "publish": [
-        {
-          "provider": "generic",
-          "url": "https://updates.signal.org/desktop"
-        }
-      ],
       "releaseInfo": {
         "vendor": {
           "minOSVersion": "10.0.10240"
@@ -504,7 +498,7 @@
       ]
     },
     "nsis": {
-      "deleteAppDataOnUninstall": true,
+      "deleteAppDataOnUninstall": false,
       "differentialPackage": true,
       "customNsisBinary": {
         "url": "https://updates.signal.org/desktop/nsis/nsis-3.0.4.1.7z",
@@ -572,9 +566,8 @@
       ]
     },
     "protocols": {
-      "name": "sgnl-url-scheme",
+      "name": "artist-signal-captcha",
       "schemes": [
-        "sgnl",
         "signalcaptcha"
       ]
     },

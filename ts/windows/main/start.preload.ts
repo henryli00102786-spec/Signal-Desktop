@@ -44,8 +44,11 @@ import { itemStorage } from '../../textsecure/Storage.dom.ts';
 import { getSelectedConversationId } from '../../state/selectors/nav.std.ts';
 import * as Bytes from '../../Bytes.std.ts';
 import { maybeUpdateRegistrationLock } from '../../util/registrationLock.preload.ts';
+import { initArtistIntegration } from '../../artist/artistIntegration.preload.ts';
 
 const log = createLogger('start');
+
+initArtistIntegration();
 
 window.addEventListener('contextmenu', e => {
   const node = e.target as Element | null;

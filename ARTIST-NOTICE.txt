@@ -1,0 +1,13 @@
+Artist Signal
+=============
+
+Artist Signal is a fork of Signal Desktop (https://github.com/signalapp/Signal-Desktop),
+modified to run as Artist-managed per-account instances with Artist-provided
+translation. It is not affiliated with or endorsed by Signal Messenger, LLC.
+Signal is a trademark of Signal Messenger, LLC.
+
+License: AGPL-3.0-only (see LICENSE). The Corresponding Source for each
+Artist Signal build is published in the public fork repository
+https://github.com/henryli00102786-spec/Signal-Desktop and as a source
+archive attached to the corresponding GitHub release. Artist modifications
+are enumerated in PATCHES.md.

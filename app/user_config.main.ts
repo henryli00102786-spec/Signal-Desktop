@@ -9,10 +9,16 @@ import { start } from './base_config.node.ts';
 import config from './config.main.ts';
 import * as Errors from '../ts/types/errors.std.ts';
 import OS from '../ts/util/os/osMain.node.ts';
+import { parseArtistInstanceArgs } from './artist/instanceArgs.main.ts';
 
 let userData: string | undefined;
-// Use separate data directory for benchmarks & development
-if (process.env.SIGNAL_TEST_INFRA_TEST) {
+const artistInstanceArgs = parseArtistInstanceArgs(process.argv);
+if (artistInstanceArgs.managed) {
+  // Artist-managed instance: Artist assigns a per-account userData dir.
+  // Set it here, before the single-instance lock and any DB open; the fork
+  // never relies on --user-data-dir.
+  userData = artistInstanceArgs.userData;
+} else if (process.env.SIGNAL_TEST_INFRA_TEST) {
   // Signal-Test-Infra-Private uses this
   // oxlint-disable-next-line no-console
   console.info('skipping user data override for test');

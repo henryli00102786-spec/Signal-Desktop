@@ -255,6 +255,20 @@ export class NotificationService {
 
     this.#closeLastShown();
 
+    if (window.ArtistSignal) {
+      // Artist-managed: fork toasts are suppressed; Artist posts unified
+      // notifications and routes clicks back to focus this instance.
+      window.ArtistSignal.reportNotification({
+        conversationId,
+        title,
+        body,
+        messageId,
+        type,
+      });
+      this.#lastShown = { notification: null, data };
+      return;
+    }
+
     if (OS.isWindows()) {
       const token = this._createToken({
         conversationId,
@@ -344,7 +358,7 @@ export class NotificationService {
       return;
     }
 
-    if (OS.isWindows()) {
+    if (OS.isWindows() && !window.ArtistSignal) {
       this.#tokenData = undefined;
       drop(window.IPC.clearAllWindowsNotifications());
     }
@@ -482,7 +496,7 @@ export class NotificationService {
       'notification-draw-attention',
       false
     );
-    if (shouldDrawAttention) {
+    if (shouldDrawAttention && !window.ArtistSignal) {
       log.info('NotificationService: drawing attention');
       window.IPC.drawAttention();
     }

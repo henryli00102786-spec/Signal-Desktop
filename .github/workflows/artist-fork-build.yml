@@ -1,0 +1,129 @@
+# Artist Signal fork build: identity fork -> Windows NSIS + Artist component.
+# Extends the D0 recipe (setup action, certificate-field removal, generate,
+# preload cache, build:release --publish=never) and adds component/manifest/
+# AGPL source packaging. Publishing a release is opt-in per dispatch.
+
+name: Artist Fork Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Publish GitHub release with component + source archive'
+        required: true
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+  push:
+    branches:
+      - 'artist/**'
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    name: Windows NSIS + component (Artist fork)
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          cache-electron-builder: true
+          install-electron: true
+
+      - name: Print tool versions
+        shell: bash
+        run: |
+          node --version
+          pnpm --version
+          git rev-parse HEAD
+          git describe --tags --always
+
+      - name: Remove certificate fields from package.json
+        run: |
+          copy package.json temp.json
+          del package.json
+          type temp.json | findstr /v certificateSubjectName | findstr /v certificateSha1 > package.json
+
+      - name: Run generate
+        run: pnpm run generate
+
+      - name: Create preload cache
+        run: pnpm run build:preload-cache
+        env:
+          ARTIFACTS_DIR: artifacts/win
+
+      - name: Build with NSIS
+        run: pnpm run build:release --publish=never
+
+      - name: Package Artist component + manifest + source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "artist/v8.38.0-$env:GITHUB_RUN_NUMBER"
+          $out = "artist-out"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $unpacked = "release/win-unpacked"
+          if (-not (Test-Path $unpacked)) { throw "win-unpacked missing" }
+          $stage = "$out/component-stage"
+          Copy-Item $unpacked $stage -Recurse
+          $exe = Get-ChildItem $stage -Filter "*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "component exe missing" }
+          if ($exe.Name -ne "ArtistSignal.exe") { Rename-Item $exe.FullName "ArtistSignal.exe" }
+          Copy-Item LICENSE $stage
+          if (Test-Path ACKNOWLEDGMENTS.md) { Copy-Item ACKNOWLEDGMENTS.md $stage }
+          Copy-Item ARTIST-NOTICE.txt $stage
+          Copy-Item PATCHES.md $stage
+          Compress-Archive -Path "$stage/*" -DestinationPath "$out/artist-signal-component.zip"
+          git archive --format=zip -o "$out/artist-signal-source.zip" HEAD
+          $zipHash = (Get-FileHash "$out/artist-signal-component.zip" -Algorithm SHA256).Hash.ToLower()
+          $zipSize = (Get-Item "$out/artist-signal-component.zip").Length
+          $expiration = 0
+          if (Test-Path config/local-production.json) {
+            $cfg = Get-Content config/local-production.json -Raw | ConvertFrom-Json
+            if ($cfg.buildExpiration) { $expiration = [int64]$cfg.buildExpiration }
+          }
+          if ($expiration -eq 0) { $expiration = [int64](([DateTimeOffset]::UtcNow.AddDays(90)).ToUnixTimeMilliseconds()) }
+          $manifest = [ordered]@{
+            component = "artist-signal"
+            version = "8.38.0-artist.$env:GITHUB_RUN_NUMBER"
+            upstreamTag = "v8.38.0"
+            upstreamCommit = (git rev-parse HEAD)
+            buildCreation = [int64](([DateTimeOffset]::UtcNow).ToUnixTimeMilliseconds())
+            buildExpiration = $expiration
+            zipUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/artist-signal-component.zip"
+            zipSha256 = $zipHash
+            zipSize = $zipSize
+            sourceUrl = "https://github.com/$env:GITHUB_REPOSITORY/releases/download/$tag/artist-signal-source.zip"
+          }
+          $manifest | ConvertTo-Json | Set-Content "$out/manifest.json"
+          $nsis = Get-ChildItem release -Filter "*.exe" | Select-Object -First 1
+          if ($nsis) { Copy-Item $nsis.FullName "$out/" }
+          $sums = Get-ChildItem $out -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          $sums | Set-Content "$out/SHA256SUMS.txt"
+          "ARTIST_TAG=$tag" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Get-ChildItem $out | Format-Table Name, Length
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: artist-signal-${{ github.run_number }}
+          path: artist-out/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish release (AGPL Corresponding Source)
+        if: github.event_name == 'workflow_dispatch' && inputs.publish == 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          gh release create $env:ARTIST_TAG artist-out/* --title "Artist Signal $env:ARTIST_TAG" --notes "Artist Signal fork build (Signal Desktop v8.38.0 base). AGPL Corresponding Source: artist-signal-source.zip in this release and the public fork repository at this tag. Artist modifications are enumerated in PATCHES.md."

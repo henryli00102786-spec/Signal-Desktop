@@ -44,7 +44,9 @@ window.getGenericServerPublicParams = () => config.genericServerPublicParams;
 window.getBackupServerPublicParams = () => config.backupServerPublicParams;
 window.getSfuUrl = () => config.sfuUrl;
 
-let title = config.name;
+let title = config.artistLabel
+  ? `Artist Signal — ${config.artistLabel}`
+  : config.name;
 if (config.environment !== Environment.PackagedApp) {
   title += ` - ${config.environment}`;
 }

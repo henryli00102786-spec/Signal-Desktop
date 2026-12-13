@@ -432,6 +432,18 @@ export class ConversationController {
 
     window.IPC.setBadgeCount(total);
     window.IPC.updateTrayIcon(total);
+    if (window.ArtistSignal) {
+      const now = Date.now();
+      let notifiableCount = 0;
+      for (const conversation of this.#_conversations) {
+        const muteExpiresAt = conversation.get('muteExpiresAt');
+        const muted = muteExpiresAt != null && muteExpiresAt > now;
+        if (!muted) {
+          notifiableCount += conversation.get('unreadCount') ?? 0;
+        }
+      }
+      window.ArtistSignal.reportUnread(total, notifiableCount);
+    }
     window.document.title =
       total > 0 ? `${window.getTitle()} (${total})` : window.getTitle();
   }

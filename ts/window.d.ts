@@ -242,6 +242,11 @@ declare global {
   // oxlint-disable-next-line typescript/consistent-type-definitions
   interface Window {
     getAppInstance: () => string | undefined;
+    ArtistSignal?: {
+      isManaged: () => boolean;
+      reportUnread: (count: number, notifiableCount: number) => void;
+      reportNotification: (params: Record<string, unknown>) => void;
+    };
     getBuildCreation: () => number;
     getBuildExpiration: () => number;
     getHostName: () => string;

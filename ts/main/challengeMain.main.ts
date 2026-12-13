@@ -15,6 +15,7 @@ import { getEnvironment, Environment } from '../environment.std.ts';
 const log = createLogger('challengeMain');
 
 export class ChallengeMainHandler {
+  public onChallengeStarted?: () => void;
   #handlers: Array<(response: ChallengeResponse) => void> = [];
   readonly #hardcodedResult?: ChallengeResponse;
 
@@ -44,6 +45,7 @@ export class ChallengeMainHandler {
     const logId = `challengeMain.onRequest(${request.reason})`;
     log.info(`${logId}: received challenge request, waiting for response`);
 
+    this.onChallengeStarted?.();
     const start = Date.now();
 
     const data =

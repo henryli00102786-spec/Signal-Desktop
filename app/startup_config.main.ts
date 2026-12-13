@@ -6,6 +6,7 @@ import { app } from 'electron';
 import { packageJson } from '../ts/util/packageJson.main.ts';
 import { createLogger } from '../ts/logging/log.std.ts';
 import * as GlobalErrors from './global_errors.main.ts';
+import { parseArtistInstanceArgs } from './artist/instanceArgs.main.ts';
 
 const log = createLogger('startup_config');
 
@@ -15,7 +16,9 @@ GlobalErrors.addHandler();
 // set such that only we have read access to our files
 process.umask(0o077);
 
-export const AUMID = `org.whispersystems.${packageJson.name}`;
+export const AUMID = parseArtistInstanceArgs(process.argv).managed
+  ? 'com.multichat.artist-signal'
+  : `org.whispersystems.${packageJson.name}`;
 log.info('Set Windows Application User Model ID (AUMID)', {
   AUMID,
 });

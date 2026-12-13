@@ -71,6 +71,8 @@ export const rendererConfigSchema = z.object({
   userDataPath: configRequiredStringSchema,
   version: configRequiredStringSchema,
 
+  artistLabel: configOptionalStringSchema,
+
   // Only used by main window
   isMainWindowFullScreen: z.boolean(),
   isMainWindowMaximized: z.boolean(),

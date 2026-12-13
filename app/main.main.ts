@@ -73,6 +73,9 @@ import {
 // Very important to put before the single instance check, since it is based on the
 //   userData directory. (see requestSingleInstanceLock below)
 import * as userConfig from './user_config.main.ts';
+import { parseArtistInstanceArgs } from './artist/instanceArgs.main.ts';
+import { ArtistMainBridge } from './artist/artistMain.main.ts';
+import { registerArtistIpc } from './artist/artistIpc.main.ts';
 
 // We generally want to pull in our own modules after this point, after the user
 //   data directory has been set.
@@ -205,6 +208,10 @@ const challengeHandler = new ChallengeMainHandler(
     ? config.get<string>('hardcodedCaptchaForLocalTestingOnly')
     : undefined
 );
+
+const artistInstanceArgs = parseArtistInstanceArgs(process.argv);
+let artistBridge: ArtistMainBridge | undefined;
+let artistQuitting = false;
 
 const nativeThemeNotifier = new NativeThemeNotifier();
 nativeThemeNotifier.initialize();
@@ -713,7 +720,8 @@ async function createWindow() {
 
   const startInTray =
     isTestEnvironment(getEnvironment()) ||
-    systemTraySetting === SystemTraySetting.MinimizeToAndStartInSystemTray;
+    (!artistInstanceArgs.managed &&
+      systemTraySetting === SystemTraySetting.MinimizeToAndStartInSystemTray);
 
   const shouldShowWindow = !startInTray;
 
@@ -796,6 +804,59 @@ async function createWindow() {
   }
 
   mainWindowCreated = true;
+
+  if (artistInstanceArgs.managed) {
+    artistBridge = new ArtistMainBridge(
+      artistInstanceArgs,
+      {
+        focusWindow: () => showWindow(),
+        hideWindow: () => mainWindow?.hide(),
+        showWindow: () => showWindow(),
+        quit: () => {
+          artistQuitting = true;
+          mainWindow?.close();
+        },
+        setWindowTitle: label => {
+          mainWindow?.setTitle(`Artist Signal — ${label}`);
+          mainWindow?.webContents.send('artist:title', label);
+        },
+        onSettingsChanged: params => {
+          mainWindow?.webContents.send('artist:settings-changed', params);
+        },
+        onDisplaySettingsChanged: params => {
+          mainWindow?.webContents.send(
+            'artist:display-settings-changed',
+            params
+          );
+        },
+        onTranslateDelta: params => {
+          mainWindow?.webContents.send('artist:translate-delta', params);
+        },
+        onLockState: locked => {
+          mainWindow?.webContents.send('artist:lock-state', { locked });
+        },
+        onCaptchaToken: token => {
+          challengeHandler.handleCaptcha(token);
+          showWindow();
+        },
+      },
+      {
+        forkVersion: packageJson.version,
+        upstreamTag: 'v8.38.0',
+        buildExpiration:
+          Number(config.get('buildExpiration')) || undefined,
+      }
+    );
+    registerArtistIpc(ipc, artistBridge, artistInstanceArgs);
+    challengeHandler.onChallengeStarted = () => {
+      artistBridge?.emitCaptchaStarted();
+    };
+    artistBridge.start();
+    artistBridge.emitReady();
+    mainWindow.on('focus', () => {
+      artistBridge?.reportWindowFocused();
+    });
+  }
   setupSpellChecker(
     mainWindow,
     getPreferredSystemLocales(),
@@ -938,7 +999,9 @@ async function createWindow() {
     // On Mac, or on other platforms when the tray icon is in use, the window
     // should be only hidden, not closed, when the user clicks the close button
     const shouldOnlyHide =
-      !windowState.shouldQuit() && (usingTrayIcon || OS.isMacOS());
+      !artistQuitting &&
+      !windowState.shouldQuit() &&
+      (artistInstanceArgs.managed || usingTrayIcon || OS.isMacOS());
 
     // Leaving fullscreen below must not overwrite the saved fullscreen state
     if (!shouldOnlyHide) {
@@ -964,7 +1027,7 @@ async function createWindow() {
     }
 
     if (mainWindow && shouldOnlyHide) {
-      if (usingTrayIcon) {
+      if (usingTrayIcon && !artistInstanceArgs.managed) {
         const shownTrayNotice = ephemeralConfig.get('shown-tray-notice');
         if (shownTrayNotice) {
           log.info('close: not showing tray notice');
@@ -2555,7 +2618,8 @@ app.on('ready', async () => {
   });
   systemTrayService.setMainWindow(mainWindow);
   systemTrayService.setEnabled(
-    shouldMinimizeToSystemTray(await systemTraySettingCache.get())
+    !artistInstanceArgs.managed &&
+      shouldMinimizeToSystemTray(await systemTraySettingCache.get())
   );
 
   await ensureFilePermissions([
@@ -2819,7 +2883,7 @@ app.on(
   }
 );
 
-if (!app.isDefaultProtocolClient('sgnl')) {
+if (!artistInstanceArgs.managed && !app.isDefaultProtocolClient('sgnl')) {
   log.info('setting signal as the default app for the sgnl url scheme');
   app.setAsDefaultProtocolClient('sgnl');
 } else {
@@ -2827,7 +2891,10 @@ if (!app.isDefaultProtocolClient('sgnl')) {
     'signal is already registered as the default app for the sgnl url scheme.'
   );
 }
-if (!app.isDefaultProtocolClient('signalcaptcha')) {
+if (
+  artistInstanceArgs.managed ||
+  !app.isDefaultProtocolClient('signalcaptcha')
+) {
   log.info(
     'setting signal as the default app for the signalcaptcha url scheme'
   );
@@ -2839,6 +2906,9 @@ if (!app.isDefaultProtocolClient('signalcaptcha')) {
 }
 
 ipc.on('set-badge-count', (_event: Electron.Event, badgeCount: number) => {
+  if (artistInstanceArgs.managed) {
+    return;
+  }
   app.setBadgeCount(badgeCount);
 });
 
@@ -2921,6 +2991,9 @@ ipc.on(
 );
 
 ipc.on('update-tray-icon', (_event: Electron.Event, unreadCount: number) => {
+  if (artistInstanceArgs.managed) {
+    return;
+  }
   if (systemTrayService) {
     systemTrayService.setUnreadCount(unreadCount);
   }
@@ -3046,6 +3119,9 @@ ipc.on('get-config', async event => {
     osRelease: os.release(),
     osVersion: os.version(),
     appInstance: process.env.NODE_APP_INSTANCE || undefined,
+    artistLabel: artistInstanceArgs.managed
+      ? artistInstanceArgs.label
+      : undefined,
     proxyUrl: process.env.HTTPS_PROXY || process.env.https_proxy || undefined,
     contentProxyUrl: config.get<string>('contentProxyUrl'),
     sfuUrl: config.get('sfuUrl'),
@@ -3220,9 +3296,16 @@ function handleSignalRoute(route: ParsedSignalRoute) {
   } else if (route.key === 'cancelPresenting') {
     mainWindow.webContents.send('cancel-presenting');
   } else if (route.key === 'captcha') {
-    challengeHandler.handleCaptcha(route.args.captchaId);
-    // Show window after handling captcha
-    showWindow();
+    if (artistInstanceArgs.managed && artistBridge) {
+      // Artist routes the token to the instance with a pending challenge;
+      // it returns as a captcha-token pipe request when this instance is
+      // the pending one.
+      artistBridge.emitCaptchaToken(route.args.captchaId);
+    } else {
+      challengeHandler.handleCaptcha(route.args.captchaId);
+      // Show window after handling captcha
+      showWindow();
+    }
   } else if (route.key === 'donationValidationComplete') {
     log.info('donationValidationComplete route handled');
     mainWindow.webContents.send('donation-validation-complete', route.args);
