@@ -38,6 +38,7 @@ import type { SignalClipboardType } from './windows/clipboard.sandbox.ts';
 import type { PDFWindowPropsType } from './windows/pdf/types.std.ts';
 import type * as sqlChannels from './sql/channels.sandbox.ts';
 import type { Unsubscribe } from './services/expiring/createExpiringEntityCleanupService.std.ts';
+import type { ArtistSignalWindowApi } from './artist/artistIntegration.preload.ts';
 import type { MenuOptionsType } from './types/menu.std.ts';
 
 export type IPCType = {
@@ -242,11 +243,7 @@ declare global {
   // oxlint-disable-next-line typescript/consistent-type-definitions
   interface Window {
     getAppInstance: () => string | undefined;
-    ArtistSignal?: {
-      isManaged: () => boolean;
-      reportUnread: (count: number, notifiableCount: number) => void;
-      reportNotification: (params: Record<string, unknown>) => void;
-    };
+    ArtistSignal?: ArtistSignalWindowApi;
     getBuildCreation: () => number;
     getBuildExpiration: () => number;
     getHostName: () => string;

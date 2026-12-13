@@ -847,7 +847,12 @@ async function createWindow() {
           Number(config.get('buildExpiration')) || undefined,
       }
     );
-    registerArtistIpc(ipc, artistBridge, artistInstanceArgs);
+    registerArtistIpc(ipc, artistBridge, artistInstanceArgs, {
+      // D2 voice-by-message: main resolves + decrypts the downloaded
+      // audio attachment; the renderer never reads the filesystem.
+      sqlRead: (method, id) => sql.sqlRead(method, id),
+      userDataPath: app.getPath('userData'),
+    });
     challengeHandler.onChallengeStarted = () => {
       artistBridge?.emitCaptchaStarted();
     };

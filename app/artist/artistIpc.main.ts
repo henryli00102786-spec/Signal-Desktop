@@ -3,7 +3,17 @@
 //
 // Renderer IPC for Artist bridge calls. The renderer never talks to the
 // Artist pipe directly; fork main owns the pipe and forwards requests.
+// D2: voice transcription resolves attachment bytes here in main (DB
+// lookup + decrypt) so the renderer never reads the filesystem.
 
+import { readFile, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+
+import {
+  getAttachmentsPath,
+  readAndDecryptDataFromDisk,
+} from '../attachments.node.ts';
+import { isPathInside } from '../../ts/util/isPathInside.node.ts';
 import type { ArtistInstanceArgs } from './instanceArgs.main.ts';
 import type { ArtistForkState, ArtistMainBridge } from './artistMain.main.ts';
 
@@ -15,6 +25,7 @@ export const ARTIST_IPC_CHANNELS = {
   translateStreamStart: 'artist:translate-stream-start',
   translateStreamAbort: 'artist:translate-stream-abort',
   voiceTranscribe: 'artist:voice-transcribe',
+  voiceTranscribeByMessage: 'artist:voice-transcribe-by-message',
   voiceTranscriptGet: 'artist:voice-transcript-get',
   reportError: 'artist:report-error',
   reportConversation: 'artist:report-conversation',
@@ -40,16 +51,125 @@ export interface ArtistIpcMainLike {
   ) => void;
 }
 
+// Main-process dependencies for voice-by-message resolution, wired in
+// app/main.main.ts (MainSQL + userData path). Optional so unit tests
+// and early startup can register IPC without them; the voice handler
+// then returns a visible voice_unavailable result.
+export interface ArtistVoiceDeps {
+  sqlRead: (method: 'getMessageById', id: string) => Promise<unknown>;
+  userDataPath: string;
+}
+
+const MAX_VOICE_AUDIO_BYTES = 12 * 1024 * 1024;
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object'
     ? (value as Record<string, unknown>)
     : {};
 }
 
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+type VoiceAttachmentLike = {
+  contentType?: unknown;
+  path?: unknown;
+  localKey?: unknown;
+  size?: unknown;
+};
+
+async function transcribeVoiceByMessage(
+  bridge: ArtistMainBridge,
+  deps: ArtistVoiceDeps | undefined,
+  params: unknown,
+): Promise<unknown> {
+  const p = asRecord(params);
+  const messageId = asString(p.messageId);
+  const fail = (error: string, detail: string) => ({
+    result: { ok: false, error, detail },
+  });
+  if (!messageId) {
+    return fail('message_missing', 'messageId is required');
+  }
+  if (!deps) {
+    return fail('voice_unavailable', 'fork main voice deps not wired');
+  }
+  try {
+    const message = asRecord(
+      await deps.sqlRead('getMessageById', messageId),
+    );
+    const attachments = Array.isArray(message.attachments)
+      ? (message.attachments as Array<VoiceAttachmentLike>)
+      : [];
+    const attachment = attachments.find(
+      candidate =>
+        typeof candidate.contentType === 'string' &&
+        candidate.contentType.startsWith('audio/') &&
+        typeof candidate.path === 'string' &&
+        candidate.path.length > 0,
+    );
+    if (!attachment || typeof attachment.path !== 'string') {
+      return fail('audio_not_downloaded', '语音附件尚未下载');
+    }
+    const declaredSize =
+      typeof attachment.size === 'number' ? attachment.size : 0;
+    if (declaredSize > MAX_VOICE_AUDIO_BYTES) {
+      return fail('audio_too_large', '语音附件超过 12MB 上限');
+    }
+    const attachmentsRoot = getAttachmentsPath(deps.userDataPath);
+    const absolutePath = join(attachmentsRoot, attachment.path);
+    if (!isPathInside(absolutePath, attachmentsRoot)) {
+      return fail('audio_path_invalid', '语音附件路径无效');
+    }
+
+    let bytes: Uint8Array;
+    if (typeof attachment.localKey === 'string' && attachment.localKey) {
+      bytes = await readAndDecryptDataFromDisk({
+        absolutePath,
+        keysBase64: attachment.localKey,
+        size: declaredSize,
+      });
+    } else {
+      // Legacy v1 attachments are stored as plaintext files.
+      const info = await stat(absolutePath);
+      if (info.size > MAX_VOICE_AUDIO_BYTES) {
+        return fail('audio_too_large', '语音附件超过 12MB 上限');
+      }
+      bytes = await readFile(absolutePath);
+    }
+    if (bytes.byteLength === 0) {
+      return fail('audio_empty', '语音附件为空');
+    }
+    if (bytes.byteLength > MAX_VOICE_AUDIO_BYTES) {
+      return fail('audio_too_large', '语音附件超过 12MB 上限');
+    }
+
+    return bridge.requestFromArtist(
+      'voice-transcribe',
+      {
+        conversationKey: asString(p.conversationKey),
+        messageId,
+        audioBase64: Buffer.from(bytes).toString('base64'),
+        sourceLang: asString(p.sourceLang) || 'auto',
+        targetLang: asString(p.targetLang) || 'zh-Hans',
+        isGroup: p.isGroup === true,
+      },
+      120000,
+    );
+  } catch (error) {
+    return fail(
+      'transcribe_failed',
+      error instanceof Error ? error.message : 'voice resolution failed',
+    );
+  }
+}
+
 export function registerArtistIpc(
   ipcMain: ArtistIpcMainLike,
   bridge: ArtistMainBridge,
   args: ArtistInstanceArgs,
+  voiceDeps?: ArtistVoiceDeps,
 ): void {
   ipcMain.handle(ARTIST_IPC_CHANNELS.isManaged, async () => ({
     managed: args.managed,
@@ -81,6 +201,11 @@ export function registerArtistIpc(
   );
   ipcMain.handle(ARTIST_IPC_CHANNELS.voiceTranscribe, async (_event, params) =>
     bridge.requestFromArtist('voice-transcribe', params, 120000),
+  );
+  ipcMain.handle(
+    ARTIST_IPC_CHANNELS.voiceTranscribeByMessage,
+    async (_event, params) =>
+      transcribeVoiceByMessage(bridge, voiceDeps, params),
   );
   ipcMain.handle(
     ARTIST_IPC_CHANNELS.voiceTranscriptGet,

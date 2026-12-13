@@ -15,9 +15,18 @@ import classNames from 'classnames';
 import type { ReadonlyDeep } from 'type-fest';
 import { tinykeys } from 'tinykeys';
 import type {
+  DraftBodyRangeMention,
   DraftBodyRanges,
   HydratedBodyRangesType,
 } from '../types/BodyRange.std.ts';
+import type { EffectiveSignalSetting } from '../artist/artistBridge.preload.ts';
+import { ArtistStrings } from '../artist/artistStrings.std.ts';
+import { resolveArtistConversation } from '../artist/conversationKey.preload.ts';
+import { shouldBlockChineseSend } from '../artist/sendGuard.std.ts';
+import {
+  TranslationPreviewBar,
+  type ArtistPreviewBarHandle,
+} from '../artist/TranslationPreviewBar.dom.tsx';
 import type { LocalizerType, ThemeType } from '../types/Util.std.ts';
 import type { ErrorDialogAudioRecorderType } from '../types/AudioRecorder.std.ts';
 import { RecordingState } from '../types/AudioRecorder.std.ts';
@@ -389,6 +398,66 @@ export const CompositionArea = memo(function CompositionArea({
   const [isShareContactDialogOpen, setIsShareContactDialogOpen] =
     useState(false);
   const inputApiRef = useRef<InputApi | null>(null);
+
+  // Artist fork (D2): translation preview + 禁发中文 guard state.
+  // Managed-mode only; standalone fork behavior is unchanged.
+  const artistManaged = window.ArtistSignal?.isManaged() === true;
+  const [artistSetting, setArtistSetting] =
+    useState<EffectiveSignalSetting | null>(null);
+  const artistSettingRef = useRef<EffectiveSignalSetting | null>(null);
+  artistSettingRef.current = artistSetting;
+  const [artistGuardWarning, setArtistGuardWarning] = useState(false);
+  const artistPreviewRef = useRef<ArtistPreviewBarHandle | null>(null);
+
+  useEffect(() => {
+    const api = window.ArtistSignal;
+    if (!api) {
+      return;
+    }
+    const ref = resolveArtistConversation(conversationId);
+    let cancelled = false;
+    api.settings
+      .refresh({
+        conversationId,
+        conversationKey: ref.conversationKey,
+        label: ref.label,
+        isGroup: ref.isGroup,
+      })
+      .then(setting => {
+        if (!cancelled) {
+          setArtistSetting(setting);
+        }
+      })
+      .catch(() => undefined);
+    const unsubscribe = api.settings.subscribe(setting => {
+      if (setting.conversationKey === ref.conversationKey) {
+        setArtistSetting(setting);
+      }
+    });
+    return () => {
+      cancelled = true;
+      unsubscribe();
+    };
+  }, [conversationId]);
+
+  useEffect(() => {
+    setArtistGuardWarning(false);
+  }, [draftText]);
+
+  const handleArtistFill = useCallback(
+    (text: string, ranges: Array<DraftBodyRangeMention>) => {
+      // Fill replaces draft text only; it never sends. The user sends
+      // the filled text explicitly via Enter / send (handleSubmit).
+      inputApiRef.current?.setContents(
+        text,
+        convertDraftBodyRangesIntoHydrated(ranges),
+        true
+      );
+      inputApiRef.current?.focus();
+    },
+    [convertDraftBodyRangesIntoHydrated]
+  );
+
   const fileInputRef = useRef<null | HTMLInputElement>(null);
   const photoVideoInputRef = useRef<null | HTMLInputElement>(null);
 
@@ -427,6 +496,19 @@ export const CompositionArea = memo(function CompositionArea({
       timestamp: number
     ): boolean => {
       if (!canSend) {
+        return false;
+      }
+
+      const artistSettingNow = artistSettingRef.current;
+      if (
+        artistSettingNow &&
+        shouldBlockChineseSend(artistSettingNow, message)
+      ) {
+        // 禁发中文 guard: block the send with the draft, quote,
+        // attachments, and edit state intact. Returning false restores
+        // upstream's canSend handling; the preview bar shows the
+        // warning until the draft changes.
+        setArtistGuardWarning(true);
         return false;
       }
 
@@ -1373,6 +1455,17 @@ export const CompositionArea = memo(function CompositionArea({
           </div>
         ) : null}
       </div>
+      {artistManaged && artistSetting && !isViewOnceActive ? (
+        <TranslationPreviewBar
+          ref={artistPreviewRef}
+          conversationKey={artistSetting.conversationKey}
+          setting={artistSetting}
+          draftText={draftText ?? ''}
+          draftBodyRanges={draftBodyRanges}
+          guardWarning={artistGuardWarning}
+          onFill={handleArtistFill}
+        />
+      ) : null}
       <div
         className={classNames('CompositionArea__row', {
           'CompositionArea__row--padded': !isViewOnceActive && large,
@@ -1401,6 +1494,14 @@ export const CompositionArea = memo(function CompositionArea({
             onEditorStateChange={onEditorStateChange}
             onSelectEmoji={onSelectEmoji}
             onSubmit={handleSubmit}
+            onTabFillRequest={() =>
+              artistPreviewRef.current?.tryFill() ?? false
+            }
+            placeholder={
+              artistSetting?.previewEnabled
+                ? ArtistStrings.previewPlaceholder
+                : undefined
+            }
             onTextTooLong={onTextTooLong}
             ourConversationId={ourConversationId}
             platform={platform}

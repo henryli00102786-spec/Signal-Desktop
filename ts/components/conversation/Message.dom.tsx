@@ -121,6 +121,10 @@ import type { MemberLabelType } from '../../types/GroupMemberLabels.std.ts';
 import type { ContactModalStateType } from '../../types/globalModals.std.ts';
 import { tw } from '../../axo/tw.dom.tsx';
 import { Emoji } from '../../axo/emoji.std.ts';
+import {
+  ArtistTranslationBlock,
+  ArtistVoiceBlock,
+} from '../../artist/ArtistTranslationBlock.dom.tsx';
 import { AxoButton } from '../../axo/AxoButton.dom.tsx';
 import { TargetedMessageSource } from '../../state/ducks/conversationsEnums.std.ts';
 import { isReleaseNoteCtaId } from '../../types/releaseNotes.std.ts';
@@ -3006,6 +3010,63 @@ export class Message extends PureComponent<Props, State> {
     );
   }
 
+  // Artist fork (D2): incoming translation under the original text.
+  // Deleted / tap-to-view / outgoing messages never reach the block;
+  // emoji-only, spoiler, and long-text gates live in the block itself.
+  #renderArtistTranslation(): ReactNode {
+    const {
+      bodyRanges,
+      conversationId,
+      deletedForEveryone,
+      direction,
+      id,
+      isSpoilerExpanded,
+      isTapToView,
+      text,
+      textAttachment,
+    } = this.props;
+    if (
+      !window.ArtistSignal ||
+      direction !== 'incoming' ||
+      deletedForEveryone ||
+      isTapToView ||
+      text == null ||
+      text.trim() === ''
+    ) {
+      return null;
+    }
+    return (
+      <ArtistTranslationBlock
+        messageId={id}
+        conversationId={conversationId}
+        text={text}
+        bodyRanges={bodyRanges}
+        isSpoilerExpanded={isSpoilerExpanded}
+        longTextPending={Boolean(
+          textAttachment && !isDownloaded(textAttachment)
+        )}
+      />
+    );
+  }
+
+  // Artist fork (D2): voice-note transcription under downloaded
+  // incoming audio. Fork main resolves the attachment bytes.
+  #renderArtistVoice(): ReactNode {
+    const { attachments, conversationId, direction, id } = this.props;
+    if (
+      !window.ArtistSignal ||
+      direction !== 'incoming' ||
+      !isAudio(attachments) ||
+      !attachments?.[0] ||
+      !isDownloaded(attachments[0])
+    ) {
+      return null;
+    }
+    return (
+      <ArtistVoiceBlock messageId={id} conversationId={conversationId} />
+    );
+  }
+
   #renderContents(): ReactNode {
     const { deletedForEveryone, giftBadge, isTapToView } = this.props;
 
@@ -3036,6 +3097,7 @@ export class Message extends PureComponent<Props, State> {
         {this.#renderQuote()}
         {this.#renderStoryReplyContext()}
         {this.#renderAttachment()}
+        {this.#renderArtistVoice()}
         {this.#renderPreview()}
         {this.#renderAttachmentTooBig()}
         {this.#renderPayment()}
@@ -3043,6 +3105,7 @@ export class Message extends PureComponent<Props, State> {
         {this.#renderEmbeddedContact()}
         {this.#renderText()}
         {this.#renderUndownloadableTextAttachment()}
+        {this.#renderArtistTranslation()}
         {this.#renderAction()}
         {this.#renderMetadata()}
       </>

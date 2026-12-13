@@ -178,6 +178,10 @@ export type Props = Readonly<{
     bodyRanges: DraftBodyRanges,
     timestamp: number
   ) => unknown;
+  // Artist fork (D2): Tab fills the translation preview into the
+  // composer when emoji/mention completion did not consume the key.
+  // Returning true means the fill happened (never a send).
+  onTabFillRequest?: () => boolean;
   onScroll?: (ev: UIEvent<HTMLElement>) => void;
   ourConversationId: string | undefined;
   platform: string;
@@ -552,6 +556,10 @@ export function CompositionInput(props: Props): ReactElement {
 
     if (mentionCompletion.results.length) {
       mentionCompletion.completeMention();
+      return false;
+    }
+
+    if (propsRef.current.onTabFillRequest?.()) {
       return false;
     }
 

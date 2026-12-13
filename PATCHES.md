@@ -12,6 +12,15 @@ Base: Signal Desktop stable `v8.38.0` for D1. Monthly rebase moves this file for
 - `ts/artist/artistReporter.preload.ts` — conversation/unread/notification reporters.
 - `ts/artist/artistSettings.preload.ts` — effective-setting cache and display CSS variables.
 - `ts/artist/artistIntegration.preload.ts` — managed-mode detection from RendererConfig.argv, bridge/settings wiring, redux conversation + linked reporters.
+- `ts/artist/artistStrings.std.ts` — D2 zh-CN UI strings (hardcoded; i18n debt).
+- `ts/artist/mentionFill.std.ts` — D2 mention tokenize/verify/reassemble (U+FFFC <-> private-use tokens).
+- `ts/artist/sendGuard.std.ts` — D2 禁发中文 predicate.
+- `ts/artist/punctuation.std.ts` — D2 punctuation stripping (display + token-preserving fill).
+- `ts/artist/previewState.std.ts` — D2 preview state machine (no send transition by construction).
+- `ts/artist/artistTranslationStore.dom.ts` — D2 render cache + in-flight dedupe + cache-lookup batching + concurrency cap 4.
+- `ts/artist/TranslationPreviewBar.dom.tsx` — D2 composer preview bar (streaming, Tab/button fill, guard warning).
+- `ts/artist/ArtistTranslationBlock.dom.tsx` — D2 incoming translation block + voice transcription block.
+- `ts/artist/conversationKey.preload.ts` — D2 Desktop conversationId -> Artist conversationKey resolver.
 - `ARTIST-NOTICE.txt` — rebrand + AGPL attribution/trademark disclaimer (copied into component payload by the workflow).
 - `ts/test-electron/artist/*` — fork-side tests for args, pipe framing, reporters, mention-safe fill, guard.
 
@@ -29,10 +38,11 @@ Base: Signal Desktop stable `v8.38.0` for D1. Monthly rebase moves this file for
 | T8 | `ts/ConversationController.preload.ts` | After unread stats update, reporter emits `{count, notifiableCount}`; managed mode skips `window.IPC.setBadgeCount`. | Medium: unread modes. |
 | T9 | `ts/services/notifications.dom.ts` | Managed mode suppresses OS toasts/sounds/drawAttention; emits notification event to Artist instead. | Medium. |
 | T10 | `app/main.main.ts` notification IPC handlers | Managed mode no-ops Windows notification show/clear; Artist posts unified notifications and routes clicks to focus. | Medium. |
-| T11 | `ts/components/CompositionArea.dom.tsx` | D2: insert preview bar between row-column and input row; 400ms debounce; Tab fill via InputApi; send guard in `handleSubmit`; edit-mode preview per decision D-4. | High: composer churn. |
-| T12 | `ts/components/CompositionInput.dom.tsx` / `ts/quill/util.dom.ts` | D2: expose minimal fill helpers if needed; mention-safe tokenization around U+FFFC ranges; never drop mentions. | High: Quill ranges. |
-| T13 | `ts/components/conversation/Message.dom.tsx` | D2: render translation block after text; voice transcript block after audio attachment; spoiler/emoji/long-text gates. | High: virtualized timeline + message rendering. |
-| T14 | `ts/types/Attachment.std.ts`, `app/attachments.node.ts`, `ts/sql/Server.node.ts` consumers | D2 voice: fork main resolves downloaded audio via `getAbsoluteAttachmentPath` + message lookup; no schema change. | Medium. |
+| T11 | `ts/components/CompositionArea.dom.tsx` | D2 (implemented): Artist setting load/subscribe hooks after `inputApiRef`; preview bar rendered between row-column and input row (hidden in view-once); 400ms debounce inside the bar; fill via `inputApiRef.setContents(text, convertDraftBodyRangesIntoHydrated(ranges), true)` + focus (never sends); 禁发中文 guard at the top of `handleSubmit` returns false with draft/quote/attachments/edit intact and sets the bar warning; preview placeholder + `onTabFillRequest` passed to CompositionInput; edit-mode preview enabled per decision D-4. Rebase check: guard must stay before both send branches and must not clear composer state. | High: composer churn (fun picker, formatting, recording states). |
+| T12 | `ts/components/CompositionInput.dom.tsx` | D2 (implemented): optional `onTabFillRequest?: () => boolean` prop; `onTab` calls it after emoji/mention completion checks and returns false when a fill happened. No Quill util changes. Rebase check: Tab must still complete emoji/mentions first. | High: Quill keyboard bindings. |
+| T13 | `ts/components/conversation/Message.dom.tsx` | D2 (implemented): `#renderArtistVoice()` after `#renderAttachment()`, `#renderArtistTranslation()` after `#renderUndownloadableTextAttachment()`; both gate on managed + incoming + not deleted/tap-to-view and delegate to `ts/artist/ArtistTranslationBlock.dom.tsx` (emoji-only/spoiler/long-text gates inside the block). FRAGILITY: translation/voice blocks grow the row after async resolution; the block renders its loading/button state immediately and the fork-local cache makes re-mounts synchronous, but first translation on a fast scroll can still cause a one-frame row-height adjustment. Rebase check: keep blocks inside `#renderContents` flow (not absolutely positioned) so upstream row measurement observes them. | High: virtualized timeline + message rendering. |
+| T14 | `app/artist/artistIpc.main.ts` + `app/main.main.ts` (registerArtistIpc call) | D2 (implemented): `artist:voice-transcribe-by-message` IPC; main resolves the message via `sql.sqlRead('getMessageById')`, picks the first downloaded audio attachment, decrypts v2 attachments with `readAndDecryptDataFromDisk` (`getAttachmentsPath` + `isPathInside` guard), reads legacy v1 plaintext directly, caps raw audio at 12MB, base64-forwards `voice-transcribe` to Artist. Renderer never reads fs. No schema change; `ts/types/Attachment.std.ts` untouched. Rebase check: attachment crypto/path helpers (`readAndDecryptDataFromDisk`, `getAttachmentsPath`) still exist with the same semantics. | Medium: attachment storage/crypto refactors. |
+| T17 | `ts/window.d.ts` | D2: `window.ArtistSignal` widened from the D1 minimal shape to `ArtistSignalWindowApi` (bridge + settings cache) so composer/message code can call the bridge type-safely. | Low. |
 | T15 | About/settings UI | Rebrand About in Chinese with AGPL attribution/source/trademark disclaimer; notification settings note “通知由 Artist 统一管理” per D-3 default. | Low/medium. |
 | T16 | Build/release scripts + GitHub Actions | Component zip (`--dir` output), manifest, source archive via `git archive`, SHA256SUMS, monthly rebase workflow extending D0. | Medium. |
 
@@ -52,5 +62,7 @@ Base: Signal Desktop stable `v8.38.0` for D1. Monthly rebase moves this file for
 - Protocol registration: upstream registers when not default client; managed fork must not steal `sgnl://`.
 - Composer submit path: guard must return false without clearing draft, quote, attachments, or edit state.
 - Mention ranges: translation fill must verify every U+FFFC token exactly once in ascending order; on failure disable fill with hint.
-- Message timeline virtualization: translation blocks must not break row measurement or cause scroll jumps.
+- Message timeline virtualization: translation blocks must not break row measurement or cause scroll jumps. D2 mitigation: blocks render in-flow with an immediate loading/button state and a fork-local cache; residual risk is a one-frame height adjustment on first translation during fast scroll (T13).
+- Preview stream races: deltas are filtered by streamId (suffix match tolerates Artist-side stream namespacing); a settings push mid-stream re-schedules the preview via the debounce effect. Fill is refused unless the completed stream's source draft still equals the current draft.
+- Settings liveness: composer and message blocks subscribe to `ArtistSettingsCache` (D2 listener support); a settings-changed push must reach `set()` for components to update without restart.
 - Unread stats: use upstream count modes; do not invent a second unread definition.

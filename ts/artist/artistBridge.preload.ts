@@ -20,6 +20,147 @@ export interface EffectiveSignalSetting {
     overlayTextColor: string;
     overlayFontSizePx: number;
   };
+  // Added by Artist-side D2; optional so older Artist builds still work
+  // (absent = no fork-side stripping; Artist already strips pre-translate).
+  punctuation?: {
+    strip: boolean;
+    list: string | Array<string>;
+  };
+}
+
+export interface ArtistTranslateResult {
+  translatedText: string;
+  detectedSourceLang?: string;
+  fromCache?: boolean;
+  engine?: string;
+  model?: string;
+}
+
+export interface ArtistVoiceResult {
+  ok: boolean;
+  transcript?: string;
+  translated?: string;
+  detectedLanguage?: string;
+  model?: string;
+  engine?: string;
+  error?: string;
+  detail?: string;
+}
+
+export interface ArtistVoiceTranscriptEntry {
+  transcript: string;
+  translated: string;
+  model?: string;
+  detectedLanguage?: string;
+  targetLang?: string;
+  updatedAt?: number;
+}
+
+export interface ArtistTranslateDelta {
+  streamId: string;
+  delta?: string;
+  done: boolean;
+  error?: string;
+  ttftMs?: number;
+  engine?: string;
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object'
+    ? (value as Record<string, unknown>)
+    : {};
+}
+
+function asString(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : undefined;
+}
+
+// Artist returns pipe results as { result: ... }; be liberal about one
+// extra layer of wrapping so a contract tweak on either side degrades
+// to a visible translation error instead of a crash.
+function unwrapResult(raw: unknown): unknown {
+  const record = asRecord(raw);
+  if ('result' in record) {
+    return record.result;
+  }
+  return raw;
+}
+
+export function parseTranslateResult(
+  raw: unknown
+): ArtistTranslateResult | null {
+  const result = asRecord(unwrapResult(raw));
+  const translatedText = asString(result.translatedText);
+  if (translatedText == null) {
+    return null;
+  }
+  return {
+    translatedText,
+    detectedSourceLang: asString(result.detectedSourceLang),
+    fromCache: result.fromCache === true,
+    engine: asString(result.engine),
+    model: asString(result.model),
+  };
+}
+
+export function parseVoiceResult(raw: unknown): ArtistVoiceResult {
+  const result = asRecord(unwrapResult(raw));
+  return {
+    ok: result.ok === true,
+    transcript: asString(result.transcript),
+    translated: asString(result.translated),
+    detectedLanguage: asString(result.detectedLanguage),
+    model: asString(result.model),
+    engine: asString(result.engine),
+    error: asString(result.error),
+    detail: asString(result.detail),
+  };
+}
+
+export function parseVoiceTranscriptEntry(
+  raw: unknown
+): ArtistVoiceTranscriptEntry | null {
+  const unwrapped = unwrapResult(raw);
+  const entry = asRecord(
+    asRecord(unwrapped).entry ?? unwrapped
+  );
+  const transcript = asString(entry.transcript);
+  const translated = asString(entry.translated) ?? asString(entry.translation);
+  if (!transcript || !translated) {
+    return null;
+  }
+  return {
+    transcript,
+    translated,
+    model: asString(entry.model),
+    detectedLanguage: asString(entry.detectedLanguage),
+    targetLang: asString(entry.targetLang),
+    updatedAt:
+      typeof entry.updatedAt === 'number' ? entry.updatedAt : undefined,
+  };
+}
+
+export function parseTranslateDelta(
+  raw: unknown
+): ArtistTranslateDelta | null {
+  const record = asRecord(raw);
+  const deltaRecord =
+    record.delta && typeof record.delta === 'object'
+      ? asRecord(record.delta)
+      : record;
+  const streamId = asString(deltaRecord.streamId);
+  if (!streamId) {
+    return null;
+  }
+  return {
+    streamId,
+    delta: asString(deltaRecord.delta),
+    done: deltaRecord.done === true,
+    error: asString(deltaRecord.error),
+    ttftMs:
+      typeof deltaRecord.ttftMs === 'number' ? deltaRecord.ttftMs : undefined,
+    engine: asString(deltaRecord.engine),
+  };
 }
 
 export interface ArtistBridge {
@@ -36,6 +177,7 @@ export interface ArtistBridge {
     conversationKey?: string;
     isGroup?: boolean;
     preview?: boolean;
+    messageId?: string;
   }) => Promise<{ result: unknown }>;
   translateCacheLookup: (input: {
     texts: string[];
@@ -55,6 +197,16 @@ export interface ArtistBridge {
     conversationKey: string;
     messageId: string;
     audioBase64: string;
+    sourceLang: string;
+    targetLang: string;
+    isGroup?: boolean;
+  }) => Promise<{ result: unknown }>;
+  // D2: fork main resolves the downloaded audio attachment by messageId
+  // (DB lookup + decrypt) and forwards base64 to Artist; the renderer
+  // never reads the filesystem.
+  voiceTranscribeByMessage: (input: {
+    conversationKey: string;
+    messageId: string;
     sourceLang: string;
     targetLang: string;
     isGroup?: boolean;
@@ -83,6 +235,7 @@ const CHANNELS = {
   translateStreamStart: 'artist:translate-stream-start',
   translateStreamAbort: 'artist:translate-stream-abort',
   voiceTranscribe: 'artist:voice-transcribe',
+  voiceTranscribeByMessage: 'artist:voice-transcribe-by-message',
   voiceTranscriptGet: 'artist:voice-transcript-get',
   reportError: 'artist:report-error',
   settingsChanged: 'artist:settings-changed',
@@ -103,6 +256,8 @@ export function createArtistBridge(ipcRenderer: ArtistIpcRendererLike): ArtistBr
     translateStreamAbort: async (streamId) =>
       ipcRenderer.invoke(CHANNELS.translateStreamAbort, { streamId }) as Promise<{ ok: boolean }>,
     voiceTranscribe: async (input) => ipcRenderer.invoke(CHANNELS.voiceTranscribe, input) as Promise<{ result: unknown }>,
+    voiceTranscribeByMessage: async (input) =>
+      ipcRenderer.invoke(CHANNELS.voiceTranscribeByMessage, input) as Promise<{ result: unknown }>,
     voiceTranscriptGet: async (input) =>
       ipcRenderer.invoke(CHANNELS.voiceTranscriptGet, input) as Promise<{ result: unknown }>,
     reportError: async (message) => ipcRenderer.invoke(CHANNELS.reportError, { message }) as Promise<{ ok: boolean }>,
