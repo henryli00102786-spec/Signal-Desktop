@@ -82,6 +82,7 @@ jobs:
           Copy-Item ARTIST-NOTICE.txt $stage
           Copy-Item PATCHES.md $stage
           Compress-Archive -Path "$stage/*" -DestinationPath "$out/artist-signal-component.zip"
+          Remove-Item $stage -Recurse -Force
           git archive --format=zip -o "$out/artist-signal-source.zip" HEAD
           $zipHash = (Get-FileHash "$out/artist-signal-component.zip" -Algorithm SHA256).Hash.ToLower()
           $zipSize = (Get-Item "$out/artist-signal-component.zip").Length
@@ -126,4 +127,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          gh release create $env:ARTIST_TAG artist-out/* --title "Artist Signal $env:ARTIST_TAG" --notes "Artist Signal fork build (Signal Desktop v8.38.0 base). AGPL Corresponding Source: artist-signal-source.zip in this release and the public fork repository at this tag. Artist modifications are enumerated in PATCHES.md."
+          $assets = Get-ChildItem artist-out -File | ForEach-Object { $_.FullName }
+          gh release create $env:ARTIST_TAG $assets --title "Artist Signal $env:ARTIST_TAG" --notes "Artist Signal fork build (Signal Desktop v8.38.0 base). AGPL Corresponding Source: artist-signal-source.zip in this release and the public fork repository at this tag. Artist modifications are enumerated in PATCHES.md."
