@@ -1,0 +1,91 @@
+# D0 build gate: prove unmodified upstream Signal Desktop (stable tag)
+# builds into a Windows NSIS installer on GitHub Actions.
+#
+# Recipe mirrors upstream's own test-electron-windows NSIS path
+# (ci.yml at the built tag): composite setup action, certificate-field
+# removal (upstream CI does this to disable signing; the custom sign
+# script no-ops without certificateSha1), generate, preload cache,
+# then `build:release --publish=never`.
+#
+# Production-faithful differences from upstream CI: no prepare-beta-build
+# (stable tag as-is), no DISABLE_INSPECT_FUSE (release fuse defaults).
+
+name: D0 Windows Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Upstream tag to build'
+        required: true
+        default: 'v8.38.0'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows NSIS (D0)
+    runs-on: windows-latest
+    timeout-minutes: 180
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+
+      - name: Setup environment
+        uses: ./.github/actions/setup
+        with:
+          cache-electron-builder: true
+          install-electron: true
+
+      - name: Print tool versions
+        shell: bash
+        run: |
+          node --version
+          pnpm --version
+          git rev-parse HEAD
+          git describe --tags --always
+
+      - name: Remove certificate fields from package.json
+        run: |
+          copy package.json temp.json
+          del package.json
+          type temp.json | findstr /v certificateSubjectName | findstr /v certificateSha1 > package.json
+
+      - name: Run generate
+        run: pnpm run generate
+
+      - name: Create preload cache
+        run: pnpm run build:preload-cache
+        env:
+          ARTIFACTS_DIR: artifacts/win
+
+      - name: Build with NSIS
+        run: pnpm run build:release --publish=never
+
+      - name: List release output
+        if: always()
+        shell: pwsh
+        run: |
+          if (Test-Path release) { Get-ChildItem release | Format-Table Name, Length } else { Write-Host "no release directory" }
+
+      - name: Upload installer
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: signal-desktop-win-${{ inputs.ref }}
+          path: release/*.exe
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload failure context
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: d0-failure-context
+          path: |
+            release/*.yml
+            artifacts
+          if-no-files-found: ignore
