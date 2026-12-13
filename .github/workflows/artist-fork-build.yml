@@ -128,4 +128,4 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $assets = Get-ChildItem artist-out -File | ForEach-Object { $_.FullName }
-          gh release create $env:ARTIST_TAG $assets --title "Artist Signal $env:ARTIST_TAG" --notes "Artist Signal fork build (Signal Desktop v8.38.0 base). AGPL Corresponding Source: artist-signal-source.zip in this release and the public fork repository at this tag. Artist modifications are enumerated in PATCHES.md."
+          gh release create $env:ARTIST_TAG $assets --target $env:GITHUB_SHA --title "Artist Signal $env:ARTIST_TAG" --notes "Artist Signal fork build (Signal Desktop v8.38.0 base). AGPL Corresponding Source: artist-signal-source.zip in this release and the public fork repository at this tag. Artist modifications are enumerated in PATCHES.md."
