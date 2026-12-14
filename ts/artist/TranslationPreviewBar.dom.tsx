@@ -314,12 +314,10 @@ export const TranslationPreviewBar = forwardRef<
       ) : null}
       {showPreview && state.phase === 'streaming' ? (
         <div>
-          <span style={metaStyle}>
-            {ArtistStrings.previewTranslating}
-            {state.engine ? ` · ${state.engine}` : ''}
-          </span>
+          <span style={metaStyle}>{ArtistStrings.previewTranslating}</span>
           {displayText ? (
             <div style={{ ...textStyle, opacity: textOpacity }}>
+              {ArtistStrings.previewLabel}
               {displayText}
             </div>
           ) : null}
@@ -328,12 +326,10 @@ export const TranslationPreviewBar = forwardRef<
       {showPreview && state.phase === 'done' ? (
         <div>
           <div style={{ ...textStyle, opacity: textOpacity }}>
+            {ArtistStrings.previewLabel}
             {displayText}
           </div>
           <div style={{ marginTop: 4 }}>
-            {state.engine ? (
-              <span style={metaStyle}>{state.engine}</span>
-            ) : null}
             <button
               type="button"
               style={{

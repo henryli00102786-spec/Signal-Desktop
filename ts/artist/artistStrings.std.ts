@@ -7,7 +7,9 @@
 
 export const ArtistStrings = {
   previewPlaceholder: '输入消息（译文预览在上方，Tab 填入）',
+  previewLabel: '译文预览：',
   previewTranslating: '翻译中…',
+  scrollToBottom: '回到底部',
   previewUseTranslation: '使用译文',
   previewFailed: '翻译失败，请重试',
   previewRetry: '重试',

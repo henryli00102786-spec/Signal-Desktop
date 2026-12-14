@@ -11,6 +11,12 @@ import {
   ScrollDownButton,
   ScrollDownButtonVariant,
 } from './ScrollDownButton.dom.tsx';
+import { ArtistScrollToBottomButton } from '../../artist/ScrollToBottomButton.dom.tsx';
+import {
+  countAppendedMessages,
+  isScrollToBottomVisible,
+  nextScrollBadgeCount,
+} from '../../artist/scrollToBottomLogic.std.ts';
 
 import type { LocalizerType, ThemeType } from '../../types/Util.std.ts';
 import type { ConversationType } from '../../state/ducks/conversations.preload.ts';
@@ -155,6 +161,10 @@ type StateType = {
   scrollLocked: boolean;
   scrollLockHeight: number | undefined;
   hasRecentlyScrolled: boolean;
+  // Artist T18: scroll-to-bottom button visibility (from scroll
+  // position) + new-message badge count while scrolled away.
+  artistScrollButtonVisible: boolean;
+  artistNewMessageCount: number;
   newestBottomVisibleMessageId?: string;
   oldestPartiallyVisibleMessageId?: string;
   widthBreakpoint: WidthBreakpoint;
@@ -190,6 +200,8 @@ export class Timeline extends Component<PropsType, StateType, SnapshotType> {
     scrollLocked: false,
     scrollLockHeight: undefined,
     hasRecentlyScrolled: true,
+    artistScrollButtonVisible: false,
+    artistNewMessageCount: 0,
 
     widthBreakpoint: WidthBreakpoint.Wide,
   };
@@ -222,6 +234,10 @@ export class Timeline extends Component<PropsType, StateType, SnapshotType> {
     if (event.isTrusted && !isAtBottom) {
       this.#scrollerLock.onUserInterrupt('onScroll');
     }
+
+    // Artist T18: derive scroll-to-bottom button visibility from the
+    // scroll position (guarded setState inside, no re-render churn).
+    this.#updateArtistScrollButton();
 
     // hasRecentlyScrolled is used to show the floating date header, which we only
     // want to show when scrolling through history or on conversation first open.
@@ -282,6 +298,53 @@ export class Timeline extends Component<PropsType, StateType, SnapshotType> {
   readonly #onClickScrollDownButton = (): void => {
     this.#scrollerLock.onUserInterrupt('onClickScrollDownButton');
     this.#scrollDown(false);
+  };
+
+  // Artist T18: WhatsApp-style scroll-to-bottom button. Visibility
+  // comes from scroll position only; the badge counts messages
+  // appended while scrolled away and resets at the bottom. State
+  // updates are change-guarded so scroll handling stays cheap and
+  // translation row-height changes (T13) cannot desync the button.
+  #updateArtistScrollButton(): void {
+    const containerEl = this.#containerRef.current;
+    if (!containerEl) {
+      return;
+    }
+    const visible = isScrollToBottomVisible(
+      getScrollBottom(containerEl),
+      containerEl.clientHeight
+    );
+    this.setState(oldState => {
+      const nextCount = nextScrollBadgeCount(
+        oldState.artistNewMessageCount,
+        0,
+        visible
+      );
+      if (
+        oldState.artistScrollButtonVisible === visible &&
+        oldState.artistNewMessageCount === nextCount
+      ) {
+        return null;
+      }
+      return {
+        artistScrollButtonVisible: visible,
+        artistNewMessageCount: nextCount,
+      };
+    });
+  }
+
+  readonly #onClickArtistScrollToBottom = (): void => {
+    this.#scrollerLock.onUserInterrupt('onClickArtistScrollToBottom');
+    this.setState({ artistNewMessageCount: 0 });
+    const { haveNewest, id, items, loadNewestMessages } = this.props;
+    if (haveNewest) {
+      this.#scrollToBottom(false);
+    } else {
+      const lastItem = last(items);
+      if (lastItem) {
+        loadNewestMessages(id, lastItem.id, false);
+      }
+    }
   };
 
   readonly #scrollDown = (setFocus?: boolean): void => {
@@ -716,6 +779,7 @@ export class Timeline extends Component<PropsType, StateType, SnapshotType> {
         },
         () => {
           this.#updateIntersectionObserver();
+          this.#updateArtistScrollButton();
         }
       );
     } else {
@@ -842,6 +906,40 @@ export class Timeline extends Component<PropsType, StateType, SnapshotType> {
       oldItems.length !== newItems.length ||
       oldItems.at(0) !== newItems.at(0) ||
       oldItems.at(-1) !== newItems.at(-1);
+
+    // Artist T18: re-derive button visibility after snapshot scroll
+    // adjustments (also covers row-height changes from translation
+    // blocks, T13); change-guarded, so no update loop.
+    this.#updateArtistScrollButton();
+
+    // Artist T18: badge counts messages appended while scrolled
+    // away; a conversation switch resets it. Visibility itself is
+    // scroll-derived (#updateArtistScrollButton on scroll/resize).
+    if (prevProps.id !== id) {
+      this.setState({
+        artistScrollButtonVisible: false,
+        artistNewMessageCount: 0,
+      });
+    } else if (haveItemsChanged) {
+      const appended = countAppendedMessages(oldItems, newItems);
+      if (appended > 0) {
+        const containerElForBadge = this.#containerRef.current;
+        const visibleNow = containerElForBadge
+          ? isScrollToBottomVisible(
+              getScrollBottom(containerElForBadge),
+              containerElForBadge.clientHeight
+            )
+          : false;
+        this.setState(oldState => ({
+          artistScrollButtonVisible: visibleNow,
+          artistNewMessageCount: nextScrollBadgeCount(
+            oldState.artistNewMessageCount,
+            appended,
+            visibleNow
+          ),
+        }));
+      }
+    }
 
     if (haveItemsChanged) {
       this.#updateIntersectionObserver();
@@ -1160,6 +1258,8 @@ export class Timeline extends Component<PropsType, StateType, SnapshotType> {
       newestBottomVisibleMessageId,
       oldestPartiallyVisibleMessageId,
       widthBreakpoint,
+      artistScrollButtonVisible,
+      artistNewMessageCount,
     } = this.state;
 
     // As a performance optimization, we don't need to render anything if this
@@ -1185,8 +1285,14 @@ export class Timeline extends Component<PropsType, StateType, SnapshotType> {
       areThereAnyMessages &&
       areAnyMessagesUnread &&
       areAnyMessagesBelowCurrentPosition;
+    // Artist T18: in managed mode the Artist scroll-to-bottom
+    // button replaces the stock unread-messages button (mentions
+    // button unchanged); unmanaged rendering is stock.
+    const isArtistManaged = Boolean(window.ArtistSignal);
     const shouldShowScrollDownButtons =
-      areThereAnyMessages && isNearBottom === false;
+      areThereAnyMessages &&
+      (isNearBottom === false ||
+        (isArtistManaged && artistScrollButtonVisible));
 
     let floatingHeader: ReactNode;
     // It's possible that a message was removed from `items` but we still have its ID in
@@ -1307,6 +1413,9 @@ export class Timeline extends Component<PropsType, StateType, SnapshotType> {
             if (containerEl && latestIsNearBottom) {
               scrollToBottom(containerEl);
             }
+            // Artist T18: viewport height feeds the visibility
+            // threshold, so resize re-derives button state.
+            this.#updateArtistScrollButton();
           }}
         >
           {ref => (
@@ -1373,12 +1482,21 @@ export class Timeline extends Component<PropsType, StateType, SnapshotType> {
                     />
                   ) : null}
 
-                  <ScrollDownButton
-                    variant={ScrollDownButtonVariant.UNREAD_MESSAGES}
-                    count={areUnreadBelowCurrentPosition ? unreadCount : 0}
-                    onClick={this.#onClickScrollDownButton}
-                    i18n={i18n}
-                  />
+                  {isArtistManaged ? (
+                    artistScrollButtonVisible ? (
+                      <ArtistScrollToBottomButton
+                        count={artistNewMessageCount}
+                        onClick={this.#onClickArtistScrollToBottom}
+                      />
+                    ) : null
+                  ) : (
+                    <ScrollDownButton
+                      variant={ScrollDownButtonVariant.UNREAD_MESSAGES}
+                      count={areUnreadBelowCurrentPosition ? unreadCount : 0}
+                      onClick={this.#onClickScrollDownButton}
+                      i18n={i18n}
+                    />
+                  )}
                 </div>
               ) : null}
             </div>
